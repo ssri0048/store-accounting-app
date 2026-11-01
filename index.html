@@ -2408,7 +2408,7 @@ function driveUp(name,mime,b64,sub){
 /* ================== POS FRONT-OF-HOUSE ================== */
 var POS = { channels:[], categories:[], items:[], prices:{}, cart:[], channelId:null, cat:'all', paper:'80mm', fontSize:12, loaded:false };
 var POS_PAPER_W = {'80mm':220,'58mm':170,'A5':260,'A4':290};
-var POS_HIST_Q=''; var POS_HIST_F='all'; var POS_MG_CAT=null; var POS_HIST_BILL=null;
+var POS_HIST_Q=''; var POS_HIST_F='all'; var POS_HIST_M=(function(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');})(); var POS_HIST_T=null; var POS_MG_CAT=null; var POS_HIST_BILL=null;
 
 function posShowNav(){
   var navEl=document.querySelector('nav.nav'); if(!navEl) return;
@@ -2769,7 +2769,13 @@ function posNameTag(n){
 function posRenderHistory(){
   setTop('ประวัติบิล', true);
   V('<div class="searchbar"><input id="posHistQ" placeholder="ค้นหาเลขบิล หรือชื่อลูกค้า..." value="'+esc(POS_HIST_Q)+'" oninput="posHistSearch(this.value)"></div>'
+    +'<div class="row" style="gap:6px;margin:8px 0;align-items:center;flex-wrap:wrap">'
+    +'<button class="chip" onclick="posHistShiftMonth(-1)">‹ เดือนก่อน</button>'
+    +'<input type="month" id="posHistMonth" value="'+esc(POS_HIST_M)+'" onchange="posHistSetMonth(this.value)" style="max-width:160px">'
+    +'<button class="chip" onclick="posHistShiftMonth(1)">เดือนถัดไป ›</button>'
+    +'<button class="chip '+(POS_HIST_M===''?'on':'')+'" id="posHistAllBtn" onclick="posHistSetMonth(\'\')">ทุกเดือน</button></div>'
     +'<div class="chips" id="posHistChips"></div>'
+    +'<div class="help" id="posHistSum" style="margin:6px 0"></div>'
     +'<div id="posHistList"></div>');
   posHistBuildChips();
   posHistLoad();
@@ -2781,23 +2787,46 @@ function posHistBuildChips(){
   c.innerHTML = defs.map(function(d){ return '<button class="chip '+(POS_HIST_F===d[0]?'on':'')+'" onclick="posHistFilter(\''+d[0]+'\')">'+d[1]+'</button>'; }).join('');
 }
 function posHistFilter(f){ POS_HIST_F=f; posHistBuildChips(); posHistLoad(); }
-function posHistSearch(v){ POS_HIST_Q=v; posHistLoad(); }
+function posHistSearch(v){ POS_HIST_Q=v; clearTimeout(POS_HIST_T); POS_HIST_T=setTimeout(posHistLoad,300); }
+function posHistSetMonth(m){ POS_HIST_M=m||''; var i=document.getElementById('posHistMonth'); if(i) i.value=POS_HIST_M; var b=document.getElementById('posHistAllBtn'); if(b) b.className='chip'+(POS_HIST_M===''?' on':''); posHistLoad(); }
+function posHistShiftMonth(n){
+  var m=POS_HIST_M; if(!m){ var d0=new Date(); m=d0.getFullYear()+'-'+String(d0.getMonth()+1).padStart(2,'0'); }
+  var y=parseInt(m.slice(0,4),10), mo=parseInt(m.slice(5,7),10)-1+n;
+  var d=new Date(y,mo,1); posHistSetMonth(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'));
+}
+function posHistRange(m){
+  // เดือนตามเวลาไทย (+07:00)
+  var y=parseInt(m.slice(0,4),10), mo=parseInt(m.slice(5,7),10);
+  var ny=mo===12?y+1:y, nm=mo===12?1:mo+1;
+  return {s:m+'-01T00:00:00+07:00', e:ny+'-'+String(nm).padStart(2,'0')+'-01T00:00:00+07:00'};
+}
+function posLocalIso(iso){ if(!iso) return iso; var d=new Date(iso); if(isNaN(d)) return iso; var t=new Date(d.getTime()+7*3600000); return t.toISOString().slice(0,16).replace('T',' '); }
 function posHistLoad(){
-  var q = 'pos_bills?select=*,pos_channels(name)&order=closed_at.desc&limit=100';
+  var q = 'pos_bills?select=*,pos_channels(name)&order=closed_at.desc,bill_no.desc';
   q += (POS_HIST_F==='all') ? '&status=neq.open' : '&status=eq.'+POS_HIST_F;
+  var qs=(POS_HIST_Q||'').trim();
+  if(POS_HIST_M){ var r0=posHistRange(POS_HIST_M); q+='&closed_at=gte.'+encodeURIComponent(r0.s)+'&closed_at=lt.'+encodeURIComponent(r0.e)+'&limit=1000'; }
+  else if(qs){ q+='&limit=1000'; }
+  else { q+='&limit=300'; }
+  if(qs){
+    var sq=qs.replace(/[(),*]/g,' ').trim();
+    q += /^\d+$/.test(sq) ? '&or=(bill_no.eq.'+parseInt(sq,10)+',customer_name.ilike.*'+encodeURIComponent(sq)+'*)' : '&customer_name=ilike.*'+encodeURIComponent(sq)+'*';
+  }
   api(q).then(function(rows){
     var list=document.getElementById('posHistList'); if(!list) return;
-    var f=(rows||[]).filter(function(r){
-      if(!POS_HIST_Q) return true;
-      var s=POS_HIST_Q.toLowerCase();
-      return String(r.bill_no).indexOf(s)>-1 || (r.customer_name||'').toLowerCase().indexOf(s)>-1;
-    });
+    var f=rows||[];
+    var sumEl=document.getElementById('posHistSum');
+    if(sumEl){
+      var paid=f.filter(function(r){return r.status==='closed';});
+      var tot=paid.reduce(function(a,r){return a+Number(r.total||0);},0);
+      sumEl.innerHTML=(POS_HIST_M?('เดือน '+esc(POS_HIST_M)+' · '):(qs?'ผลค้นหาทุกเดือน · ':'ล่าสุด 300 บิล · '))+f.length+' บิล · ชำระแล้ว '+paid.length+' บิล รวม '+fmtMoney(tot);
+    }
     if(!f.length){ list.innerHTML='<div class="empty"><div class="em-ic">🧾</div>ไม่พบบิลที่ตรงกับเงื่อนไข</div>'; return; }
     list.innerHTML = f.map(function(r){
       var badge = r.status==='void'? '<span class="badge b-err">ยกเลิกแล้ว</span>' : '<span class="badge b-ok">ชำระแล้ว</span>';
       return '<div class="item" style="cursor:pointer" onclick="posRenderHistoryDetail(\''+r.id+'\')">'
         +'<div class="ic ic-in">🧾</div><div class="main"><div class="t1">บิล #'+String(r.bill_no).padStart(4,'0')+posNameTag(r.customer_name)+'</div>'
-        +'<div class="t2">'+fmtDate(r.closed_at)+' · '+(r.pos_channels?esc(r.pos_channels.name):'')+'</div></div>'
+        +'<div class="t2">'+fmtDate(posLocalIso(r.closed_at))+' '+String(posLocalIso(r.closed_at)||'').slice(11,16)+' · '+(r.pos_channels?esc(r.pos_channels.name):'')+'</div></div>'
         +'<div style="text-align:right"><b>'+fmtMoney(r.total)+'</b><br>'+badge+'</div></div>';
     }).join('');
   }).catch(function(e){ toast('โหลดประวัติไม่สำเร็จ: '+(e&&e.message||'')); });
