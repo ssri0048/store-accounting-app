@@ -2628,10 +2628,8 @@ function posRenderPreview(){
   if(!POS.cart.length){ nav('/pos/bill'); return; }
   if(POS.custName===undefined) POS.custName='';
   if(POS.comment===undefined) POS.comment='ขอบคุณที่อุดหนุนค่ะ 🙏';
-  var pchips = Object.keys(POS_PAPER_W).map(function(p){ return '<button class="chip '+(POS.paper===p?'on':'')+'" onclick="posSetPaper(\''+p+'\')">'+p+'</button>'; }).join('');
   var cashOn = !!(S.pos_shop && S.pos_shop.cash_enabled);
-  V('<div class="chips">'+pchips+'</div>'
-    +'<div class="row" style="gap:10px;margin-top:10px;align-items:center"><span class="help" style="white-space:nowrap;margin:0">ขนาดตัวอักษร</span><input type="range" min="10" max="18" step="1" value="'+(POS.fontSize||12)+'" oninput="posSetFontSize(this.value)" style="flex:1"><span id="posFontSizeLabel" class="help" style="width:36px;text-align:right;margin:0">'+(POS.fontSize||12)+'px</span></div>'
+  V(posReceiptControlsHtml()
     +'<label>ชื่อลูกค้า (ไม่บังคับ)</label><input id="posCust" value="'+esc(POS.custName)+'" oninput="posField(\'custName\',this.value)">'
     +'<label>ข้อความท้ายบิล</label><input id="posComment" value="'+esc(POS.comment)+'" oninput="posField(\'comment\',this.value)">'
     + (cashOn? '<div class="grid2"><div><label>รับเงินมา</label><input type="number" id="posCash" oninput="posCashInput(this.value)"></div><div><label>เงินทอน</label><input id="posChange" disabled></div></div>' : '')
@@ -2645,8 +2643,14 @@ function posRenderPreview(){
     posDrawReceipt();
   }).catch(function(){});
 }
+// ส่วนเลือกขนาดกระดาษ + ขนาดตัวอักษร ใช้ร่วมกันระหว่างหน้า "พรีวิวใบเสร็จ" (เปิดบิล) และหน้า "ใบเสร็จ (ดูย้อนหลัง)" (ประวัติบิล)
+function posReceiptControlsHtml(){
+  var pchips = Object.keys(POS_PAPER_W).map(function(p){ return '<button class="chip '+(POS.paper===p?'on':'')+'" onclick="posSetPaper(\''+p+'\')">'+p+'</button>'; }).join('');
+  return '<div class="chips" id="posPaperChips">'+pchips+'</div>'
+    +'<div class="row" style="gap:10px;margin-top:10px;align-items:center"><span class="help" style="white-space:nowrap;margin:0">ขนาดตัวอักษร</span><input type="range" min="10" max="18" step="1" value="'+(POS.fontSize||12)+'" oninput="posSetFontSize(this.value)" style="flex:1"><span id="posFontSizeLabel" class="help" style="width:36px;text-align:right;margin:0">'+(POS.fontSize||12)+'px</span></div>';
+}
 function posField(k,v){ POS[k]=v; posDrawReceipt(); }
-function posSetPaper(p){ POS.paper=p; posRenderPreview(); }
+function posSetPaper(p){ POS.paper=p; if(POS_HIST_BILL){ document.querySelectorAll('#posPaperChips .chip').forEach(function(x){x.classList.toggle('on',x.textContent===p);}); posDrawReceipt(); return; } posRenderPreview(); }
 function posSetFontSize(v){ POS.fontSize=Number(v)||12; var l=document.getElementById('posFontSizeLabel'); if(l) l.textContent=POS.fontSize+'px'; posDrawReceipt(); }
 function posCashInput(v){
   var sub=POS.cart.reduce(function(a,c){return a+c.qty*c.price;},0);
@@ -2692,18 +2696,25 @@ function posSnapshotReceipt(){
   }).catch(function(){});
 }
 function posDrawReceiptFromBill(box){
+  // ใช้หน้าตาเดียวกับใบเสร็จตอนเปิดบิล (posDrawReceipt) — อ่านข้อมูลจากบิลที่บันทึกแล้วเท่านั้น ไม่แก้ข้อมูลบิล
   var b = POS_HIST_BILL.bill, items = POS_HIST_BILL.items;
   var itemsHtml = items.map(function(c){ return '<div class="row" style="justify-content:space-between;padding:3px 0;border-bottom:1px dotted #ddd"><span>'+esc(c.item_name)+' x'+c.qty+'</span><span>'+Number(c.line_total).toFixed(2)+'</span></div>'; }).join('') || '<div class="help">— ยังไม่มีรายการ —</div>';
   var logoUrl = (S.pos_shop&&S.pos_shop.logo_url)||'';
-  box.innerHTML = '<div class="receiptBox" style="background:#fff;padding:10px;font-family:\'Courier New\',monospace;line-height:1.5;font-size:'+(POS.fontSize||12)+'px;width:'+(POS_PAPER_W[POS.paper]||220)+'px">'
+  box.innerHTML = '<div class="receiptBox" style="position:relative;background:#fff;padding:10px;font-family:\'Courier New\',monospace;line-height:1.5;font-size:'+(POS.fontSize||12)+'px;width:'+(POS_PAPER_W[POS.paper]||220)+'px">'
     +(logoUrl? '<div style="text-align:center;margin-bottom:6px"><img src="'+logoUrl+'" style="width:110px;height:110px;object-fit:cover;border-radius:8px"></div>' : '')
-    +'<div style="text-align:center;font-weight:700">'+esc((S.pos_shop&&S.pos_shop.name)||S.store.name||'ร้านค้า')+'</div><hr style="border:none;border-top:1px dashed #bbb;margin:8px 0">'
+    +'<div style="text-align:center;font-weight:700">'+esc((S.pos_shop&&S.pos_shop.name)||S.store.name||'ร้านค้า')+'</div>'
+    +'<div style="text-align:center;font-size:.9em">'+esc((S.pos_shop&&S.pos_shop.address)||'')+'</div>'
+    +((S.pos_shop&&S.pos_shop.misc)? '<div style="text-align:center;font-size:.9em">'+esc(S.pos_shop.misc)+'</div>' : '')
+    +'<hr style="border:none;border-top:1px dashed #bbb;margin:8px 0">'
     +'<div class="row" style="justify-content:space-between"><span>บิล #'+String(b.bill_no).padStart(4,'0')+'</span><span>'+(b.pos_channels?esc(b.pos_channels.name):'')+'</span></div>'
     +(b.customer_name? '<div>ลูกค้า: '+esc(b.customer_name)+'</div>':'')
-    +'<hr style="border:none;border-top:1px dashed #bbb;margin:8px 0">'+itemsHtml+'<hr style="border:none;border-top:2px solid #333;margin:8px 0 4px"><div class="row" style="justify-content:space-between;font-weight:700"><span>รวมสุทธิ</span><span>'+fmtMoney(b.total)+'</span></div>'
+    +'<hr style="border:none;border-top:1px dashed #bbb;margin:8px 0">'+itemsHtml+'<hr style="border:none;border-top:2px solid #333;margin:8px 0 4px">'
+    +'<div class="row" style="justify-content:space-between;font-weight:700"><span>รวมสุทธิ</span><span>'+fmtMoney(b.total)+'</span></div>'
     +(b.cash_received!=null? '<div class="row" style="justify-content:space-between"><span>รับเงินมา</span><span>'+fmtMoney(b.cash_received)+'</span></div><div class="row" style="justify-content:space-between"><span>เงินทอน</span><span>'+fmtMoney(b.change_due)+'</span></div>':'')
-    +'<hr style="border:none;border-top:1px dashed #bbb;margin:8px 0"><div style="text-align:center;font-size:.9em">'+esc(b.comment||'')+'</div>'
+    +'<hr style="border:none;border-top:1px dashed #bbb;margin:8px 0">'
+    +'<div style="text-align:center;font-size:.9em">'+esc(b.comment||'')+'</div>'
     +'</div>';
+  posQueueReceiptSnapshot();
 }
 function posOpenPrint(){
   sheet('<h3>พิมพ์ / ส่งออกใบเสร็จ</h3><div class="chips">'
@@ -2841,8 +2852,13 @@ function posRenderHistoryDetail(id){
     var b=(res[0]||[])[0]; var items=res[1]||[];
     if(!b){ V('<div class="empty">ไม่พบบิล</div>'); return; }
     POS_HIST_BILL = {bill:b, items:items};
-    V('<div id="posReceipt" style="display:flex;justify-content:center;padding:14px 0;background:#e9ebee;border-radius:var(--radius)"></div>'
-      +'<div style="padding:14px 0">'
+    var when = posLocalIso(b.closed_at)||'';
+    V(posReceiptControlsHtml()
+      +'<label>ชื่อลูกค้า</label><input value="'+esc(b.customer_name||'')+'" disabled>'
+      +'<label>ข้อความท้ายบิล</label><input value="'+esc(b.comment||'')+'" disabled>'
+      +'<div class="help" style="margin:8px 0 0">ปิดบิลเมื่อ '+fmtDate(when)+' '+String(when).slice(11,16)+(b.staff_name? ' · โดย '+esc(b.staff_name):'')+'</div>'
+      +'<div id="posReceipt" style="display:flex;justify-content:center;padding:14px 0;background:#e9ebee;margin-top:10px;border-radius:var(--radius)"></div>'
+      +'<div style="padding:12px 0 14px">'
       +'<button class="btn btn-s btn-block" onclick="posOpenPrint()">🖨 พิมพ์ / ส่งออก PDF</button>'
       +(b.status!=='void'? '<button class="btn btn-d btn-block" style="margin-top:8px" onclick="posVoidBill(\''+b.id+'\')">✕ ยกเลิกบิล (Void)</button>':'<div class="help" style="text-align:center;margin-top:8px">บิลนี้ถูกยกเลิกแล้ว</div>')
       +'<button class="btn btn-p btn-block" style="margin-top:8px" onclick="nav(\'/pos\')">กลับหน้าหลัก</button></div>');
