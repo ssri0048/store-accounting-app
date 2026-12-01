@@ -2408,7 +2408,7 @@ function driveUp(name,mime,b64,sub){
 /* ================== POS FRONT-OF-HOUSE ================== */
 var POS = { channels:[], categories:[], items:[], prices:{}, cart:[], channelId:null, cat:'all', paper:'80mm', fontSize:12, loaded:false };
 var POS_PAPER_W = {'80mm':220,'58mm':170,'A5':260,'A4':290};
-var POS_HIST_Q=''; var POS_HIST_F='all'; var POS_HIST_M=(function(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');})(); var POS_HIST_T=null; var POS_MG_CAT=null; var POS_HIST_BILL=null;
+var POS_HIST_Q=''; var POS_HIST_F='all'; var POS_HIST_M=(function(){var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');})(); var POS_HIST_T=null; var POS_MG_CAT=null; var POS_HIST_BILL=null; var POS_HIST_PM='all';
 
 function posShowNav(){
   var navEl=document.querySelector('nav.nav'); if(!navEl) return;
@@ -2780,8 +2780,8 @@ function posRenderDone(){
     +'<div style="width:64px;height:64px;border-radius:50%;background:var(--green);color:#fff;font-size:30px;display:flex;align-items:center;justify-content:center;margin:0 auto 16px">✓</div>'
     +'<b style="font-size:16px">บันทึกบิล #'+String(b.bill_no||'').padStart(4,'0')+' เรียบร้อย</b>'
     +'<p class="help">ยอดรวม '+fmtMoney(b.total||0)+(b.status==='unpaid'
-        ? ' · <b style="color:#b06a00">ค้างชำระ</b> อยู่ในรอบขาย ไปไล่ปิดได้ที่เมนู “รอบขาย”'
-        : ' · จ่ายแบบ '+esc(posPmLabel(b.payment_method))+' · จะเข้าประวัติบิลเมื่อปิดรอบ')+'</p>'
+        ? ' · <b style="color:#b06a00">ค้างชำระ</b> · อยู่ในประวัติบิลพร้อมป้าย “ยังไม่จ่าย” และไปไล่ปิดได้ที่เมนู “รอบขาย”'
+        : ' · จ่ายแบบ '+esc(posPmLabel(b.payment_method))+' · บันทึกลงประวัติบิลแล้ว')+'</p>'
     +'<button class="btn btn-s btn-block" style="margin-top:10px" onclick="nav(\'/pos/shift\')">ดูรอบขายวันนี้</button>'
     +'<button class="btn btn-s btn-block" style="margin-top:10px" onclick="posViewLastBill()">ดูใบเสร็จอีกครั้ง</button>'
     +'<button class="btn btn-p btn-block" style="margin-top:10px" onclick="nav(\'/pos\')">กลับหน้าหลัก</button>'
@@ -2812,10 +2812,13 @@ function posRenderHistory(){
 }
 function posHistBuildChips(){
   var c=document.getElementById('posHistChips'); if(!c) return;
-  var defs=[['all','ทั้งหมด'],['closed','ชำระแล้ว'],['void','ยกเลิกแล้ว']];
-  c.innerHTML = defs.map(function(d){ return '<button class="chip '+(POS_HIST_F===d[0]?'on':'')+'" onclick="posHistFilter(\''+d[0]+'\')">'+d[1]+'</button>'; }).join('');
+  var defs=[['all','ทั้งหมด'],['closed','ชำระแล้ว'],['unpaid','ยังไม่จ่าย'],['void','ยกเลิกแล้ว']];
+  var pms=[['all','ทุกวิธีจ่าย'],['cash','เงินสด'],['transfer','โอน/QR'],['tungngern','ถุงเงิน'],['khonlakhrueng','คนละครึ่ง'],['none','ไม่ระบุ']];
+  c.innerHTML = defs.map(function(d){ return '<button class="chip '+(POS_HIST_F===d[0]?'on':'')+'" onclick="posHistFilter(\''+d[0]+'\')">'+d[1]+'</button>'; }).join('')
+    + (POS_HIST_F==='unpaid'||POS_HIST_F==='void' ? '' : '<div style="flex-basis:100%;height:0"></div>'+pms.map(function(d){ return '<button class="chip '+(POS_HIST_PM===d[0]?'on':'')+'" style="font-size:12px;padding:4px 10px" onclick="posHistPm(\''+d[0]+'\')">'+d[1]+'</button>'; }).join(''));
 }
-function posHistFilter(f){ POS_HIST_F=f; posHistBuildChips(); posHistLoad(); }
+function posHistFilter(f){ POS_HIST_F=f; if(f==='unpaid'||f==='void') POS_HIST_PM='all'; posHistBuildChips(); posHistLoad(); }
+function posHistPm(k){ POS_HIST_PM=k; posHistBuildChips(); posHistLoad(); }
 function posHistSearch(v){ POS_HIST_Q=v; clearTimeout(POS_HIST_T); POS_HIST_T=setTimeout(posHistLoad,300); }
 function posHistSetMonth(m){ POS_HIST_M=m||''; var i=document.getElementById('posHistMonth'); if(i) i.value=POS_HIST_M; var b=document.getElementById('posHistAllBtn'); if(b) b.className='chip'+(POS_HIST_M===''?' on':''); posHistLoad(); }
 function posHistShiftMonth(n){
@@ -2832,7 +2835,9 @@ function posHistRange(m){
 function posLocalIso(iso){ if(!iso) return iso; var d=new Date(iso); if(isNaN(d)) return iso; var t=new Date(d.getTime()+7*3600000); return t.toISOString().slice(0,16).replace('T',' '); }
 function posHistLoad(){
   var q = 'pos_bills?select=*,pos_channels(name)&order=closed_at.desc,bill_no.desc';
-  q += (POS_HIST_F==='all') ? '&status=in.(closed,void)' : '&status=eq.'+POS_HIST_F;
+  q += (POS_HIST_F==='all') ? '&status=in.(closed,unpaid,void)' : '&status=eq.'+POS_HIST_F;
+  if(POS_HIST_PM==='none') q += '&payment_method=is.null';
+  else if(POS_HIST_PM!=='all') q += '&payment_method=eq.'+POS_HIST_PM;
   var qs=(POS_HIST_Q||'').trim();
   if(POS_HIST_M){ var r0=posHistRange(POS_HIST_M); q+='&closed_at=gte.'+encodeURIComponent(r0.s)+'&closed_at=lt.'+encodeURIComponent(r0.e)+'&limit=1000'; }
   else if(qs){ q+='&limit=1000'; }
@@ -2843,19 +2848,18 @@ function posHistLoad(){
   }
   api(q).then(function(rows){
     var list=document.getElementById('posHistList'); if(!list) return;
-    var openId = POS.shift && POS.shift.status==='open' ? POS.shift.id : null;
-    var hidden = 0;
-    var f=(rows||[]).filter(function(r){ if(openId && r.shift_id===openId){ hidden++; return false; } return true; });
+    var f=rows||[];
+    var unpaidRows=f.filter(function(r){return r.status==='unpaid';});
     var sumEl=document.getElementById('posHistSum');
     if(sumEl){
       var paid=f.filter(function(r){return r.status==='closed';});
       var tot=paid.reduce(function(a,r){return a+Number(r.total||0);},0);
-      sumEl.innerHTML=(POS_HIST_M?('เดือน '+esc(POS_HIST_M)+' · '):(qs?'ผลค้นหาทุกเดือน · ':'ล่าสุด 300 บิล · '))+f.length+' บิล · ชำระแล้ว '+paid.length+' บิล รวม '+fmtMoney(tot)+(hidden? '<br>อีก '+hidden+' บิลอยู่ในรอบขายที่ยังเปิด จะย้ายมาที่นี่เมื่อปิดรอบ':'');
+      sumEl.innerHTML=(POS_HIST_M?('เดือน '+esc(POS_HIST_M)+' · '):(qs?'ผลค้นหาทุกเดือน · ':'ล่าสุด 300 บิล · '))+f.length+' บิล · ชำระแล้ว '+paid.length+' บิล รวม '+fmtMoney(tot)+(unpaidRows.length? ' · <b style="color:#b06a00">ยังไม่จ่าย '+unpaidRows.length+' บิล รวม '+fmtMoney(unpaidRows.reduce(function(a,r){return a+Number(r.total||0);},0))+'</b>':'');
     }
     if(!f.length){ list.innerHTML='<div class="empty"><div class="em-ic">🧾</div>ไม่พบบิลที่ตรงกับเงื่อนไข</div>'; return; }
     list.innerHTML = f.map(function(r){
-      var badge = r.status==='void'? '<span class="badge b-err">ยกเลิกแล้ว</span>' : '<span class="badge b-ok">ชำระแล้ว</span>';
-      return '<div class="item" style="cursor:pointer" onclick="posRenderHistoryDetail(\''+r.id+'\')">'
+      var badge = r.status==='void'? '<span class="badge b-err">ยกเลิกแล้ว</span>' : (r.status==='unpaid'? '<span class="badge" style="background:#fff1d6;color:#b06a00">ยังไม่จ่าย</span>' : '<span class="badge b-ok">ชำระแล้ว</span>');
+      return '<div class="item" style="cursor:pointer;'+(r.status==='unpaid'?'background:#fff8ea;':'')+'" onclick="posRenderHistoryDetail(\''+r.id+'\')">'
         +'<div class="ic ic-in">🧾</div><div class="main"><div class="t1">บิล #'+String(r.bill_no).padStart(4,'0')+posNameTag(r.customer_name)+'</div>'
         +'<div class="t2">'+fmtDate(posLocalIso(r.closed_at))+' '+String(posLocalIso(r.closed_at)||'').slice(11,16)+' · '+(r.pos_channels?esc(r.pos_channels.name):'')+(r.payment_method? ' · '+esc(posPmLabel(r.payment_method)):'')+'</div></div>'
         +'<div style="text-align:right"><b>'+fmtMoney(r.total)+'</b><br>'+badge+'</div></div>';
